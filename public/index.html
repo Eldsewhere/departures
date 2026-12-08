@@ -4,8 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Porto Departures</title>
-<meta name="description" content="Map of Porto with the next departures at every bus, metro and train stop.">
+<meta name="description" content="Map of Porto with the next departures at every STCP bus stop and Metro station around you.">
+<!-- installable app (PWA): manifest, icons, service worker (sw.js, registered at the end) -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#161b22">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Departures">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -168,5 +177,10 @@
 <div id="map"></div>
 <script src="roads.js"></script>
 <script src="app.js"></script>
+<script>
+  // service worker: installable, and the page opens offline (needs localhost or HTTPS)
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http"))
+    addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(e => console.warn("service worker:", e)));
+</script>
 </body>
 </html>
