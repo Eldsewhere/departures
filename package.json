@@ -1,0 +1,14 @@
+{
+  "name": "porto-departures",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Map of Porto: pick a point or use your location, see nearby bus, metro and train stops with their next departures",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node scripts/build-data.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
