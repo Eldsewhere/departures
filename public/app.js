@@ -246,18 +246,29 @@ function fetchDeps(stop, force = false) {
   });
 }
 // Live STCP times come from a server: stcp.pt lets no other web page read them. server.js does it (the default,
-// "api/departures"); a page hosted without it (GitHub Pages) sets window.BUS_API to a proxy, or bus stops say so.
-const BUS_API = window.BUS_API ?? "api/departures";
+// "api/departures"; window.BUS_API may point elsewhere, or be null to never ask). Without it (GitHub Pages), or
+// when it fails, bus stops show STCP's planned timetable (data/stcp.json) instead.
+let busApi = window.BUS_API === undefined ? "api/departures" : window.BUS_API;
 // Metro, CP and UNIR are worked out here from public/data (public/timetable.js), loaded when first needed
-const DATA_FILES = { metro: "data/metro.json", train: "data/cp.json", unir: "data/unir.json" };
+const DATA_FILES = { metro: "data/metro.json", train: "data/cp.json", unir: "data/unir.json", bus: "data/stcp.json" };
 const dataFiles = {};
 const loadData = mode => (dataFiles[mode] ||= fetch(DATA_FILES[mode]).then(r => { if (!r.ok) throw new Error(); return r.json(); })
   .catch(e => { delete dataFiles[mode]; throw e; }));
 async function localDepartures(stop) {
   const [mode, id] = stop.id.split(/:(.*)/s);
   const data = await loadData(mode);
-  const body = mode === "metro" ? Timetable.metroDepartures(data, id) : mode === "train" ? Timetable.trainDepartures(data, id) : Timetable.unirDepartures(data, id);
+  const body = mode === "metro" ? Timetable.metroDepartures(data, id) : mode === "train" ? Timetable.trainDepartures(data, id)
+    : mode === "bus" ? Timetable.stcpDepartures(data, id) : Timetable.unirDepartures(data, id);
   return { stop: stop.id, fetched: new Date().toISOString(), ...body };
+}
+// a bus stop's planned times, saying why they aren't live; the reason alone if there's no timetable either
+async function plannedBus(stop, why) {
+  try {
+    const data = await localDepartures(stop);
+    return { data: { ...data, note: `${data.note} ${why}.` } };
+  } catch {
+    return { error: why };
+  }
 }
 
 async function flushBatch() {
@@ -273,17 +284,21 @@ async function flushBatch() {
   const bus = items.filter(x => x.stop.mode === "bus");
   for (let i = 0; i < bus.length; i += BATCH_MAX) {
     const part = bus.slice(i, i + BATCH_MAX);
-    let results = null, why = "No connection";
-    if (!BUS_API) why = "Live STCP times need the server";
+    let results = null, why = "No live times: the server isn't answering";
+    if (!busApi) why = "Live times need the server";
     else try {
-      const r = await fetch(`${BUS_API}?stops=` + part.map(x => encodeURIComponent(x.stop.id)).join(","));
+      const r = await fetch(`${busApi}?stops=` + part.map(x => encodeURIComponent(x.stop.id)).join(","));
       if (r.ok) results = (await r.json()).results;
-      else why = r.status === 404 ? "Live STCP times need the server" : `Error ${r.status}`;
-    } catch { /* no connection */ }
-    for (const item of part) {
+      // no such API here (a static host like GitHub Pages): stop asking, use the timetable from now on
+      else if (r.status === 404 || r.status === 405) { busApi = null; why = "Live times need the server"; }
+      else why = `No live times: server error ${r.status}`;
+    } catch { /* no connection, or not JSON (an HTML page): try again next time */ }
+    await Promise.all(part.map(async item => {
       const j = results?.[item.stop.id];
-      finish(item, !results ? { error: why } : !j || j.error ? { error: j?.error || "No answer" } : { data: j });
-    }
+      if (j && !j.error) return finish(item, { data: j });
+      // stcp.pt down or this stop unknown to it: the planned timetable, if it has the stop
+      finish(item, await plannedBus(item.stop, results ? `No live times: ${j?.error || "no answer"}` : why));
+    }));
   }
 }
 

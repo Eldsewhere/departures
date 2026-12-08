@@ -24,7 +24,7 @@ Node 18 or later, no dependencies. The built data is committed, so `npm start` w
 
 | Mode | Source | Live? |
 |---|---|---|
-| STCP buses | `stcp.pt/api/stops?limit=5000` and `stcp.pt/api/stops/<code>/realtime` | Yes. A delay of exactly 0 means the bus isn't tracked, so the timetable time is shown |
+| STCP buses | `stcp.pt/api/stops?limit=5000` and `stcp.pt/api/stops/<code>/realtime`; planned times from STCP's GTFS on opendata.porto.digital (`horarios-paragens-e-rotas-stcp`) | Yes, through `server.js`. A delay of exactly 0 means the bus isn't tracked, so the timetable time is shown. Without the server: planned timetable |
 | Metro do Porto | GTFS from opendata.porto.digital (`horarios-paragens-e-rotas-metro-porto`) | No, planned timetable. Holidays use the Sunday timetable |
 | CP urban trains | CP's official GTFS, `publico.cp.pt/gtfs/gtfs.zip` (Aveiro, Braga, Guimarães, Marco, Leixões lines) | No, planned timetable. Built and served, hidden on the map for now |
 | UNIR | Stops and their lines from AMP's map server (`paragens.amp.pt/geoserver`). TMP publishes no timetable | No times. Built and served, hidden on the map for now |
@@ -33,5 +33,11 @@ Node 18 or later, no dependencies. The built data is committed, so `npm start` w
 To show trains and UNIR again, add `"train"` and `"unir"` to `SHOW_MODES` at the top of `public/app.js` (`MODE_FILTERS = true` brings back a toggle per mode).
 
 STCP sends no CORS headers, so `server.js` fetches its data for the page and caches it for 20 s. The page asks for many stops in one request (`/api/departures?stops=a,b,c`).
+
+## Without a server (GitHub Pages)
+
+`public/` works as a static site: publish it as is (e.g. GitHub Pages from a branch or an Action that uploads `public/`). Metro, CP and UNIR are worked out in the page, and bus stops fall back to STCP's planned timetable (`data/stcp.json`) when `api/departures` isn't there (404: the page stops asking) or fails. To use a server hosted elsewhere, set `window.BUS_API` to its `/api/departures` URL before `app.js` loads (it must send CORS headers); `null` never asks.
+
+STCP's feed is dated and only covers about a month, so the build keeps one weekday, Saturday and Sunday/holiday timetable from its latest dates; the popover says when that is older than today. Run `npm run build stcp` to refresh it.
 
 Your saved stops, hidden lines, circle size and theme are kept in the browser (localStorage).

@@ -1,11 +1,13 @@
 // Builds the static data the server needs:
 //   data/metro.json   Metro do Porto stops and planned departures, from the GTFS on Porto's open data portal
+//   data/stcp.json    STCP planned bus timetable (the page's fallback when live times aren't reachable)
 //   data/trains.json  CP train stations around Porto, from OpenStreetMap (kept as is if Overpass is down)
 // Run: npm run build
 import { writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import "../public/timetable.js"; // sets globalThis.Timetable
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // the page reads these as static files (it needs no server: GitHub Pages works), and so does server.js
@@ -130,6 +132,94 @@ async function buildMetro() {
   const out = { source: url, built: new Date().toISOString(), validTo, routes, services: svcList.map(s => services[s]), headsigns, names, stops, deps };
   writeFileSync(join(DATA, "metro.json"), JSON.stringify(out));
   console.log(`metro.json: ${stops.length} stations, ${Object.values(deps).reduce((n, d) => n + d.length, 0)} departures, timetable ends ${validTo}`);
+}
+
+// ---------- STCP planned timetable ----------
+// The page's fallback for bus stops when there is no server for live times (GitHub Pages, or stcp.pt down).
+// STCP's feed lists each day by date for about a month, so it goes out of date: it is kept by day type instead
+// (weekday, Saturday, Sunday/holiday), taking for each the version that runs on the latest date in the feed.
+// deps[stop] = [[line, headsign, day type, first minute, gap, gap, ...], ...] (minutes since midnight, may pass 1440)
+const STCP_CKAN = "https://opendata.porto.digital/api/3/action/package_show?id=horarios-paragens-e-rotas-stcp";
+async function buildStcp() {
+  const pkg = await (await fetch(STCP_CKAN, { headers: UA })).json();
+  const zips = pkg.result.resources
+    .filter(r => /\.zip$/i.test(r.url))
+    .sort((a, b) => (b.last_modified || b.created || "").localeCompare(a.last_modified || a.created || ""));
+  let files, url;
+  for (const z of zips) {
+    try {
+      files = unzip(Buffer.from(await (await fetch(z.url, { headers: UA })).arrayBuffer()));
+      if (!files["stop_times.txt"] || !files["trips.txt"]) throw new Error("no stop_times.txt");
+      url = z.url;
+      break;
+    } catch (e) {
+      console.warn(`skipping ${z.url}: ${e.message}`);
+    }
+  }
+  if (!url) throw new Error("no usable STCP GTFS on the portal");
+  console.log("STCP GTFS:", url);
+
+  // which day type each date is, and for each day type the service on its latest date
+  const dayType = ymd => {
+    const date = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
+    if (globalThis.Timetable.isHoliday(date)) return 2;
+    const dow = new Date(date + "T12:00:00Z").getUTCDay();
+    return dow === 0 ? 2 : dow === 6 ? 1 : 0;
+  };
+  const pick = [null, null, null], pickDate = ["", "", ""];
+  const dated = [
+    ...csv(files["calendar_dates.txt"] || Buffer.from("service_id,date,exception_type\n")).filter(c => c.exception_type === "1").map(c => [c.service_id, c.date]),
+  ];
+  for (const c of files["calendar.txt"] ? csv(files["calendar.txt"]) : []) {
+    // a weekly calendar: its last date of each day type
+    for (let t = Date.parse(`${c.end_date.slice(0, 4)}-${c.end_date.slice(4, 6)}-${c.end_date.slice(6, 8)}T12:00:00Z`), n = 0; n < 7; n++, t -= 86400000) {
+      const d = new Date(t), ymd = d.toISOString().slice(0, 10).replaceAll("-", "");
+      if (ymd < c.start_date) break;
+      if (c[["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][d.getUTCDay()]] === "1") dated.push([c.service_id, ymd]);
+    }
+  }
+  for (const [svc, ymd] of dated) {
+    const t = dayType(ymd);
+    if (ymd > pickDate[t]) { pickDate[t] = ymd; pick[t] = svc; }
+  }
+  if (pick.some(p => !p)) throw new Error(`STCP feed lacks a day type: ${pick}`);
+  const validTo = pickDate.reduce((a, b) => (a > b ? a : b));
+  const typeOf = new Map(pick.map((s, i) => [s, i]));
+
+  const lines = [], lineIndex = {};
+  for (const r of csv(files["routes.txt"])) {
+    lineIndex[r.route_id] = lines.length;
+    lines.push({ name: r.route_short_name || r.route_id, color: "#" + (r.route_color || "555555"), text: "#" + (r.route_text_color || "FFFFFF") });
+  }
+  const trips = {};
+  for (const t of csv(files["trips.txt"])) if (typeOf.has(t.service_id)) trips[t.trip_id] = t;
+
+  const byTrip = {};
+  for (const st of csv(files["stop_times.txt"])) if (trips[st.trip_id]) (byTrip[st.trip_id] ||= []).push(st);
+
+  const headsigns = [], hsIndex = {};
+  const hs = h => (h in hsIndex ? hsIndex[h] : (hsIndex[h] = headsigns.push(h) - 1));
+  const times = {}; // stop -> "line|hs|type" -> [minutes]
+  for (const [tripId, sts] of Object.entries(byTrip)) {
+    const trip = trips[tripId];
+    sts.sort((a, b) => a.stop_sequence - b.stop_sequence);
+    sts.forEach((st, i) => {
+      if (i === sts.length - 1 || st.pickup_type === "1") return; // the last call is an arrival
+      const key = `${lineIndex[trip.route_id]}|${hs(st.stop_headsign || trip.trip_headsign)}|${typeOf.get(trip.service_id)}`;
+      ((times[st.stop_id] ||= {})[key] ||= []).push(Math.round(secs(st.departure_time || st.arrival_time) / 60));
+    });
+  }
+  const deps = {};
+  let count = 0;
+  for (const [stop, groups] of Object.entries(times)) {
+    deps[stop] = Object.entries(groups).map(([key, ms]) => {
+      ms.sort((a, b) => a - b);
+      count += ms.length;
+      return [...key.split("|").map(Number), ...ms.map((m, i) => (i ? m - ms[i - 1] : m))];
+    });
+  }
+  writeFileSync(join(DATA, "stcp.json"), JSON.stringify({ source: url, built: new Date().toISOString(), validTo, lines, headsigns, deps }));
+  console.log(`stcp.json: ${Object.keys(deps).length} stops, ${count} departures (weekday ${pickDate[0]}, Saturday ${pickDate[1]}, Sunday ${pickDate[2]})`);
 }
 
 // ---------- CP urban trains (Porto) ----------
@@ -301,7 +391,6 @@ async function buildRoads() {
 // ---------- the stop list the page loads: STCP stops, Metro directions, CP stations, UNIR stops ----------
 // public/data/stops.json, made with the same code the page uses (public/timetable.js)
 async function buildStopList() {
-  await import("../public/timetable.js");
   const read = f => (existsSync(join(DATA, f)) ? JSON.parse(readFileSync(join(DATA, f), "utf8")) : null);
   let stcp;
   try {
@@ -350,6 +439,7 @@ async function buildTrains() {
 
 const only = process.argv[2];
 if (!only || only === "metro") await buildMetro();
+if (!only || only === "stcp") await buildStcp();
 if (!only || only === "cp") await buildCp();
 if (!only || only === "unir") await buildUnir();
 if (!only || only === "roads") await buildRoads();
