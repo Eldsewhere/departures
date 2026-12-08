@@ -1,13 +1,13 @@
 // Service worker: makes the page installable and lets it open offline.
 // - Live STCP times (api/departures): network only, never cached. Old times would mislead; offline, bus popovers
-//   say "No connection". (Metro times are worked out in the page from data/metro.json, so they work offline.)
+//   show STCP's planned timetable (data/stcp.json) instead. (Metro times come from data/metro.json the same way.)
 // - The page's files and its data (data/*.json): network first, so changes show at once; the last copy is used
 //   when offline.
 // - Leaflet (unpkg.com): cache first, its version is pinned in the URL.
 // - Map tiles and everything else: straight to the network.
-const CACHE = "porto-departures-v2";
+const CACHE = "porto-departures-v3";
 const SHELL = [
-  "./", "index.html", "app.js", "timetable.js", "roads.js", "manifest.webmanifest", "data/stops.json", "data/metro.json",
+  "./", "index.html", "app.js", "timetable.js", "roads.js", "manifest.webmanifest", "data/stops.json", "data/metro.json", "data/stcp.json",
   "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png",
 ];
 const LEAFLET = [
