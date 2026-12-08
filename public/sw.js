@@ -1,13 +1,13 @@
 // Service worker: makes the page installable and lets it open offline.
-// - Departures (/api/departures): network only, never cached. Old times would mislead; offline, popovers say
-//   "No connection".
-// - The page's files and the stop list (/api/stops): network first, so changes show at once; the last copy is
-//   used when offline.
+// - Live STCP times (api/departures): network only, never cached. Old times would mislead; offline, bus popovers
+//   say "No connection". (Metro times are worked out in the page from data/metro.json, so they work offline.)
+// - The page's files and its data (data/*.json): network first, so changes show at once; the last copy is used
+//   when offline.
 // - Leaflet (unpkg.com): cache first, its version is pinned in the URL.
 // - Map tiles and everything else: straight to the network.
-const CACHE = "porto-departures-v1";
+const CACHE = "porto-departures-v2";
 const SHELL = [
-  "./", "index.html", "app.js", "roads.js", "manifest.webmanifest",
+  "./", "index.html", "app.js", "timetable.js", "roads.js", "manifest.webmanifest", "data/stops.json", "data/metro.json",
   "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png",
 ];
 const LEAFLET = [
@@ -37,7 +37,7 @@ self.addEventListener("fetch", event => {
   const url = new URL(req.url);
 
   if (url.origin === self.location.origin) {
-    if (url.pathname.startsWith("/api/departures")) return; // never from a cache
+    if (url.pathname.includes("/api/departures")) return; // never from a cache
     // cache: "no-cache" asks the server every time, so the browser's own cache can't hand back an old file
     event.respondWith(
       fetch(req, { cache: "no-cache" })

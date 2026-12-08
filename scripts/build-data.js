@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const DATA = join(ROOT, "data");
+// the page reads these as static files (it needs no server: GitHub Pages works), and so does server.js
+const DATA = join(ROOT, "public", "data");
 mkdirSync(DATA, { recursive: true });
 const UA = { "User-Agent": "porto-departures/1.0" };
 
@@ -297,6 +298,29 @@ async function buildRoads() {
   console.log(`roads.js: ${[...byClass].map(([c, l]) => `${l.length} ${c}`).join(", ")}`);
 }
 
+// ---------- the stop list the page loads: STCP stops, Metro directions, CP stations, UNIR stops ----------
+// public/data/stops.json, made with the same code the page uses (public/timetable.js)
+async function buildStopList() {
+  await import("../public/timetable.js");
+  const read = f => (existsSync(join(DATA, f)) ? JSON.parse(readFileSync(join(DATA, f), "utf8")) : null);
+  let stcp;
+  try {
+    const r = await fetch("https://stcp.pt/api/stops?limit=5000", { headers: UA, signal: AbortSignal.timeout(60000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    stcp = (await r.json()).results;
+  } catch (e) {
+    // keep the STCP stops of the last stop list rather than lose them
+    const old = read("stops.json");
+    if (!old) throw new Error(`STCP stop list failed (${e.message}) and there is no earlier stops.json`);
+    console.warn(`STCP stop list failed (${e.message}): keeping the STCP stops of the last stops.json`);
+    stcp = old.stops.filter(x => x.mode === "bus").map(x => ({ stop_id: x.id.slice(4), stop_code: x.code, stop_name: x.name, stop_lat: x.lat, stop_lon: x.lon }));
+  }
+  const stops = globalThis.Timetable.buildStops({ stcp, metro: read("metro.json"), cp: read("cp.json"), unir: read("unir.json") });
+  writeFileSync(join(DATA, "stops.json"), JSON.stringify({ built: new Date().toISOString(), stops }));
+  const n = m => stops.filter(x => x.mode === m).length;
+  console.log(`stops.json: ${n("bus")} STCP stops, ${n("metro")} Metro directions, ${n("train")} CP stations, ${n("unir")} UNIR stops`);
+}
+
 // ---------- Trains (OpenStreetMap stations; no longer used by the server: CP's GTFS has them) ----------
 async function buildTrains() {
   const q = `[out:json][timeout:60];(node["railway"~"^(station|halt)$"]["train"="yes"](${BBOX});node["railway"~"^(station|halt)$"]["operator"~"CP|Comboios"](${BBOX}););out body;`;
@@ -330,3 +354,4 @@ if (!only || only === "cp") await buildCp();
 if (!only || only === "unir") await buildUnir();
 if (!only || only === "roads") await buildRoads();
 if (only === "trains") await buildTrains();
+if (!only || only === "stops") await buildStopList();

@@ -58,6 +58,10 @@
   .panel h1 { margin: 0; font-size: 14px; flex: 1; }
   .theme-btn { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--bg2); color: var(--muted); font: 14px/1 system-ui, sans-serif; cursor: pointer; }
   .theme-btn:hover { background: var(--hover); color: var(--text); }
+  /* share: a link to this page with the saved stops in it */
+  .share-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .share-msg { padding: 4px 8px; border-radius: 6px; background: var(--bg2); color: var(--text); font-size: 12px; word-break: break-all; }
+  .share-msg[hidden] { display: none; }
   .modes { display: flex; gap: 5px; flex-wrap: wrap; }
   .mode-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; cursor: pointer; user-select: none; }
   .mode-toggle input { display: none; }
@@ -176,6 +180,7 @@
 <body>
 <div id="map"></div>
 <script src="roads.js"></script>
+<script src="timetable.js"></script>
 <script src="app.js"></script>
 <script>
   // service worker: installable, and the page opens offline (needs localhost or HTTPS)

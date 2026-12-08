@@ -81,7 +81,9 @@ const Panel = L.Control.extend({
     const box = L.DomUtil.create("div", "panel");
     box.innerHTML = `
       <div class="panel-top"><h1>Porto Departures</h1>
+        <button class="theme-btn share-btn" type="button" title="Share your saved stops" aria-label="Share your saved stops"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg></button>
         <button class="theme-btn" type="button" title="Light / dark" aria-label="Toggle light or dark theme">◐</button></div>
+      <div class="share-msg" role="status" hidden></div>
       ${MODE_FILTERS ? `<div class="modes">${SHOW_MODES.map(m =>
         `<label class="mode-toggle" style="--c: var(--${m})"><input type="checkbox" value="${m}" checked><span class="dot"></span>${MODE_LABELS[m]}</label>`).join("")}</div>` : ""}
       <button type="button" class="cancel-sel" hidden>✕ Cancel selection</button>
@@ -103,7 +105,8 @@ const Panel = L.Control.extend({
     });
     // removes the circle, like Esc and the ✕ by the size picker; shown while there is one
     box.querySelector(".cancel-sel").onclick = () => clearCenter();
-    box.querySelector(".theme-btn").onclick = () => {
+    box.querySelector(".share-btn").onclick = () => shareLink();
+    box.querySelector(".theme-btn:not(.share-btn)").onclick = () => {
       const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
       document.documentElement.dataset.theme = t;
       localStorage.setItem("theme", t);
@@ -242,23 +245,44 @@ function fetchDeps(stop, force = false) {
     batchTimer ||= setTimeout(flushBatch, BATCH_MS);
   });
 }
+// Live STCP times come from a server: stcp.pt lets no other web page read them. server.js does it (the default,
+// "api/departures"); a page hosted without it (GitHub Pages) sets window.BUS_API to a proxy, or bus stops say so.
+const BUS_API = window.BUS_API ?? "api/departures";
+// Metro, CP and UNIR are worked out here from public/data (public/timetable.js), loaded when first needed
+const DATA_FILES = { metro: "data/metro.json", train: "data/cp.json", unir: "data/unir.json" };
+const dataFiles = {};
+const loadData = mode => (dataFiles[mode] ||= fetch(DATA_FILES[mode]).then(r => { if (!r.ok) throw new Error(); return r.json(); })
+  .catch(e => { delete dataFiles[mode]; throw e; }));
+async function localDepartures(stop) {
+  const [mode, id] = stop.id.split(/:(.*)/s);
+  const data = await loadData(mode);
+  const body = mode === "metro" ? Timetable.metroDepartures(data, id) : mode === "train" ? Timetable.trainDepartures(data, id) : Timetable.unirDepartures(data, id);
+  return { stop: stop.id, fetched: new Date().toISOString(), ...body };
+}
+
 async function flushBatch() {
   batchTimer = null;
   const items = [...batch.values()];
   batch.clear();
-  for (let i = 0; i < items.length; i += BATCH_MAX) {
-    const part = items.slice(i, i + BATCH_MAX);
-    let results = null;
-    try {
-      const r = await fetch("api/departures?stops=" + part.map(x => encodeURIComponent(x.stop.id)).join(","));
+  const finish = ({ stop, done }, entry) => { deps.set(stop.id, { at: Date.now(), ...entry }); updatePop(stop); done(); };
+  // Metro, CP, UNIR: here, no request (but the timetable file the first time)
+  for (const item of items.filter(x => x.stop.mode !== "bus")) {
+    localDepartures(item.stop).then(data => finish(item, { data }), e => finish(item, { error: e.status === 404 ? e.message : "Timetable not available" }));
+  }
+  // STCP: one request for up to 40 stops
+  const bus = items.filter(x => x.stop.mode === "bus");
+  for (let i = 0; i < bus.length; i += BATCH_MAX) {
+    const part = bus.slice(i, i + BATCH_MAX);
+    let results = null, why = "No connection";
+    if (!BUS_API) why = "Live STCP times need the server";
+    else try {
+      const r = await fetch(`${BUS_API}?stops=` + part.map(x => encodeURIComponent(x.stop.id)).join(","));
       if (r.ok) results = (await r.json()).results;
-    } catch { /* no connection: each stop says so below */ }
-    for (const { stop, done } of part) {
-      const j = results?.[stop.id];
-      deps.set(stop.id, !results ? { at: Date.now(), error: "No connection" }
-        : !j || j.error ? { at: Date.now(), error: j?.error || "No answer" } : { at: Date.now(), data: j });
-      updatePop(stop);
-      done();
+      else why = r.status === 404 ? "Live STCP times need the server" : `Error ${r.status}`;
+    } catch { /* no connection */ }
+    for (const item of part) {
+      const j = results?.[item.stop.id];
+      finish(item, !results ? { error: why } : !j || j.error ? { error: j?.error || "No answer" } : { data: j });
     }
   }
 }
@@ -266,9 +290,55 @@ async function flushBatch() {
 // ---------- which stops ----------
 // saved stops: always on the map, inside the circle or not
 let savedStops = new Set(JSON.parse(localStorage.getItem("savedStops") || "[]"));
+// ...and in the address, so a link carries them: ?fav=bus:TRD3,metro:5726~5699 ("~" stands for ">").
+// Opening such a link adds its stops to this browser's saved ones (never replaces them).
+const FAV_FROM_URL = new URLSearchParams(location.search).get("fav");
+if (FAV_FROM_URL) {
+  for (const id of FAV_FROM_URL.split(",")) if (/^(bus|metro|train|unir):\S+$/.test(id)) savedStops.add(id.replace("~", ">"));
+  localStorage.setItem("savedStops", JSON.stringify([...savedStops]));
+}
+function favUrl() {
+  const fav = [...savedStops].sort().map(id => id.replace(">", "~")).join(",");
+  return location.pathname + (fav ? `?fav=${fav}` : "") + location.hash;
+}
+const updateUrl = () => history.replaceState(null, "", favUrl());
+updateUrl();
+function storeSaved() {
+  localStorage.setItem("savedStops", JSON.stringify([...savedStops]));
+  updateUrl();
+}
+
+// Share: the phone's share sheet where there is one, else the link copied to the clipboard
+async function shareLink() {
+  const url = new URL(favUrl(), location.href).href;
+  const msg = $(".share-msg");
+  const say = t => { msg.textContent = t; msg.hidden = false; clearTimeout(say.timer); say.timer = setTimeout(() => (msg.hidden = true), 2500); };
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ title: "Porto Departures", text: savedStops.size ? "My saved stops" : undefined, url }); } catch { /* cancelled */ }
+    return;
+  }
+  say((await copyText(url)) ? (savedStops.size ? "Link copied, with your saved stops" : "Link copied") : url); // else: copy it by hand
+}
+// copy to the clipboard: the clipboard API (given 1.5 s: it can wait on a permission prompt), else the older
+// select-and-copy way
+async function copyText(text) {
+  try {
+    const ok = await Promise.race([navigator.clipboard.writeText(text).then(() => true), new Promise(r => setTimeout(() => r(false), 1500))]);
+    if (ok) return true;
+  } catch { /* fall through */ }
+  const ta = Object.assign(document.createElement("textarea"), { value: text });
+  Object.assign(ta.style, { position: "fixed", opacity: "0", top: "0", left: "0" });
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+
 function toggleSaved(id) {
   if (savedStops.has(id)) savedStops.delete(id); else savedStops.add(id);
-  localStorage.setItem("savedStops", JSON.stringify([...savedStops]));
+  storeSaved();
   const x = shown.get(id);
   if (x) updatePop(x.stop);
   sync(); // an unsaved stop outside the circle goes away
@@ -611,9 +681,9 @@ setInterval(() => {
 (async () => {
   renderHiddenLines();
   try {
-    const r = await fetch("api/stops");
+    const r = await fetch("data/stops.json"); // built by npm run build: STCP stops, Metro directions, CP, UNIR
     if (!r.ok) throw new Error();
-    allStops = await r.json();
+    allStops = (await r.json()).stops;
     // Metro stations saved before they were split by direction ("metro:5726") become all their directions
     const old = [...savedStops].filter(id => id.startsWith("metro:") && !id.includes(">"));
     if (old.length) {
@@ -621,10 +691,10 @@ setInterval(() => {
         savedStops.delete(id);
         for (const s of allStops) if (s.station === id) savedStops.add(s.id);
       }
-      localStorage.setItem("savedStops", JSON.stringify([...savedStops]));
+      storeSaved();
     }
   } catch {
-    setHint("Could not load the stop list. Is the server running (npm start)?");
+    setHint("Could not load the stop list (data/stops.json). Run npm run build, or check the connection.");
     return;
   }
   sync();
