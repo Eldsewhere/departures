@@ -216,7 +216,7 @@ const LocateControl = L.Control.extend({
 new LocateControl().addTo(map);
 new SizeControl().addTo(map);
 
-// ⟳ in the bottom-left corner: refresh the departures on screen (the only refresh: nothing refreshes by itself)
+// ⟳ bottom left, level with the location button: refresh the departures on screen (the only refresh: nothing refreshes by itself)
 const RefreshControl = L.Control.extend({
   options: { position: "bottomleft" },
   onAdd() {
@@ -229,7 +229,17 @@ const RefreshControl = L.Control.extend({
     return box;
   },
 });
-new RefreshControl().addTo(map);
+const refreshCtl = new RefreshControl().addTo(map);
+// ⟳ sits level with the location button (bottom right), above the attribution: on a phone the attribution wraps
+// across the whole width and would cover ⟳. It moves when the attribution's height changes (resize, rotate).
+const alignRefresh = () => {
+  const box = refreshCtl.getContainer(), locate = document.querySelector(".locate .leaflet-bar");
+  if (!locate) return;
+  box.style.marginBottom = "0px";
+  box.style.marginBottom = `${Math.max(0, box.getBoundingClientRect().bottom - locate.getBoundingClientRect().bottom)}px`;
+};
+new ResizeObserver(alignRefresh).observe(map._controlCorners.bottomright);
+alignRefresh();
 
 // ---------- data ----------
 // Departures asked for within ~30 ms go in one request (api/departures?stops=a,b,c), up to 40 stops each:
