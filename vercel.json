@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "installCommand": "",
+  "outputDirectory": "public",
+  "functions": {
+    "api/departures.js": {
+      "includeFiles": "public/data/{metro,cp,unir}.json",
+      "maxDuration": 20
+    }
+  }
+}
