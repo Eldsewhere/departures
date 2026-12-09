@@ -119,7 +119,7 @@ const Panel = L.Control.extend({
 new Panel().addTo(map);
 const setHint = t => { $("#hint").textContent = t; };
 
-// ---------- the circle: click the map (or use your location) to set its centre ----------
+// ---------- the circle: click the map (or the "you are here" dot) to set its centre ----------
 const SIZES = [[200, "200 m"], [300, "300 m"], [400, "400 m"], [600, "600 m"], [1000, "1 km"], [1500, "1.5 km"]];
 const savedRadius = +localStorage.getItem("radius");
 const CENTER = { ll: null, mine: false, r: SIZES.some(([v]) => v === savedRadius) ? savedRadius : 300, circle: null, pin: null };
@@ -196,11 +196,13 @@ const LocateControl = L.Control.extend({
         const ll = L.latLng(pos.coords.latitude, pos.coords.longitude), acc = Math.round(pos.coords.accuracy || 0);
         me.clearLayers();
         if (acc) L.circle(ll, { pane: "me", renderer: meRenderer, radius: acc, color: "#2563eb", weight: 1, opacity: 0.5, fillColor: "#3b82f6", fillOpacity: 0.12, interactive: false }).addTo(me);
-        L.circleMarker(ll, { pane: "me", renderer: meRenderer, radius: 7, color: "#fff", weight: 2.5, fillColor: "#2563eb", fillOpacity: 1 })
-          .bindTooltip(`You are here${acc ? ` (± ${acc.toLocaleString()} m)` : ""}`, { direction: "top", offset: [0, -6] }).addTo(me);
-        // the circle moves to you; with a rough position, show the whole accuracy area instead
-        setCenter(ll, { fit: acc <= CENTER.r, mine: true });
+        // a click on the dot puts the circle on you (the button itself only shows where you are)
+        L.circleMarker(ll, { pane: "me", renderer: meRenderer, radius: 7, color: "#fff", weight: 2.5, fillColor: "#2563eb", fillOpacity: 1, bubblingMouseEvents: false })
+          .bindTooltip(`You are here${acc ? ` (± ${acc.toLocaleString()} m)` : ""}. Click for stops around you`, { direction: "top", offset: [0, -6] })
+          .on("click", () => { if (expanded) collapse(); setCenter(ll, { fit: true, mine: true }); }).addTo(me);
+        // go there; with a rough position, show the whole accuracy area
         if (acc > CENTER.r) map.flyToBounds(ll.toBounds(acc * 2), { padding: [30, 30], duration: 1 });
+        else map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.8 });
       }, err => {
         btn.classList.remove("busy");
         say(err.code === 1 ? "Location access is blocked. Allow it for this page in the browser's site settings, then try again."
@@ -428,7 +430,7 @@ function stopsToShow() {
     else if (savedStops.has(s.id)) extra.push(s);
   }
   if (!inCircle.length && !extra.length && !CENTER.ll)
-    return { list: [], why: "Click the map, or use your location (bottom right), to see departures within the circle." };
+    return { list: [], why: "Click the map, or find your location (bottom right) and click the blue dot, to see departures within the circle." };
   inCircle.sort((a, b) => a.d - b.d);
   const more = inCircle.length > MAX_SHOWN;
   return { list: [...inCircle.slice(0, MAX_SHOWN), ...extra], more, noneInCircle: CENTER.ll && !inCircle.length };
