@@ -179,6 +179,10 @@
 </head>
 <body>
 <div id="map"></div>
+<script>
+  // GitHub Pages has no api/: ask the Vercel deployment for live bus times (its CORS allows eldsewhere.github.io)
+  if (location.hostname.endsWith("github.io")) window.BUS_API = "https://departures-phi.vercel.app/api/departures";
+</script>
 <script src="roads.js"></script>
 <script src="timetable.js"></script>
 <script src="app.js"></script>
