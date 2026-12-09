@@ -2,8 +2,7 @@
 
 const PORTO = [41.1496, -8.6109];
 const MAX_SHOWN = 250;     // stops drawn at most
-const REFRESH_OPEN = 30e3; // the expanded popover
-const REFRESH_SHOWN = 60e3;
+// No automatic refresh: times are fetched when a stop first shows, and again only with ⟳.
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -215,7 +214,7 @@ const LocateControl = L.Control.extend({
 new LocateControl().addTo(map);
 new SizeControl().addTo(map);
 
-// ⟳ in the bottom-left corner: refresh the departures on screen now (they also refresh by themselves)
+// ⟳ in the bottom-left corner: refresh the departures on screen (the only refresh: nothing refreshes by itself)
 const RefreshControl = L.Control.extend({
   options: { position: "bottomleft" },
   onAdd() {
@@ -679,18 +678,6 @@ map.on("moveend", () => {
   declutterSoon();
 });
 map.on("zoomend", declutterSoon);
-
-setInterval(() => { if (expanded && shown.has(expanded)) fetchDeps(shown.get(expanded).stop, true); }, REFRESH_OPEN);
-setInterval(() => {
-  const c = map.getContainer().getBoundingClientRect();
-  for (const { stop, mk } of shown.values()) {
-    if (stop.id === expanded) continue;
-    const el = mk.getTooltip()?.getElement();
-    if (!el || el.classList.contains("covered")) continue;
-    const r = el.getBoundingClientRect();
-    if (r.right > c.left && r.left < c.right && r.bottom > c.top && r.top < c.bottom) fetchDeps(stop, true);
-  }
-}, REFRESH_SHOWN);
 
 // ---------- start ----------
 (async () => {

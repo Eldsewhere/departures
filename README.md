@@ -8,7 +8,7 @@ A full-screen map of Porto with the next departures at every STCP bus stop and M
 - **Time colours:** white means timetable only. Live STCP times are green when on time, orange when 2–5 min late and red when later. Minutes left turn red under 5.
 - **Saving stops:** ☆ saves a stop, and saved stops always show, wherever the circle is.
 - **Hiding lines:** click a line badge to hide that line at that stop. Hidden lines are listed in the panel, where you can bring them back.
-- **Refreshing:** ⟳ (bottom left) refreshes now. Popovers also refresh by themselves: open ones every 30 s, the others every minute.
+- **Refreshing:** times are fetched when a stop first shows. After that only ⟳ (bottom left) fetches them again; nothing refreshes by itself.
 - **Map:** motorways, main roads, the Metro network and CP rail lines are drawn over a grey base map. There's a light/dark theme.
 
 ## Run
@@ -32,11 +32,15 @@ Node 18 or later, no dependencies. The built data is committed, so `npm start` w
 
 To show trains and UNIR again, add `"train"` and `"unir"` to `SHOW_MODES` at the top of `public/app.js` (`MODE_FILTERS = true` brings back a toggle per mode).
 
-STCP sends no CORS headers, so `server.js` fetches its data for the page and caches it for 20 s. The page asks for many stops in one request (`/api/departures?stops=a,b,c`).
+STCP sends no CORS headers, so the API (`lib/departures.js`, run by `server.js` locally or `api/departures.js` on Vercel) fetches its data for the page and caches it for 20 s. The page asks for many stops in one request (`/api/departures?stops=a,b,c`).
+
+## On Vercel
+
+`vercel.json` publishes `public/` as the site and `api/departures.js` as a function: nothing runs between requests, the function starts when the page asks for times. On vercel.com, **Add New → Project**, import this GitHub repository and deploy with the settings as they are (Vercel reads `vercel.json`; no build step). The page then uses its own `api/departures`, so no further setup is needed. Vercel's free Hobby plan is enough.
 
 ## Without a server (GitHub Pages)
 
-`public/` works as a static site: publish it as is (e.g. GitHub Pages from a branch or an Action that uploads `public/`). Metro, CP and UNIR are worked out in the page, and bus stops fall back to STCP's planned timetable (`data/stcp.json`) when `api/departures` isn't there (404: the page stops asking) or fails. To use a server hosted elsewhere, set `window.BUS_API` to its `/api/departures` URL before `app.js` loads (it must send CORS headers); `null` never asks.
+`public/` works as a static site: publish it as is (e.g. GitHub Pages from a branch or an Action that uploads `public/`). Metro, CP and UNIR are worked out in the page, and bus stops fall back to STCP's planned timetable (`data/stcp.json`) when `api/departures` isn't there (404: the page stops asking) or fails. To use a server hosted elsewhere, set `window.BUS_API` to its `/api/departures` URL before `app.js` loads; `null` never asks. `server.js` lets pages from `https://eldsewhere.github.io` read its API (CORS); to allow other sites, start it with `ALLOWED_ORIGINS=https://a.example,https://b.example` (or `*` for any).
 
 STCP's feed is dated and only covers about a month, so the build keeps one weekday, Saturday and Sunday/holiday timetable from its latest dates; the popover says when that is older than today. Run `npm run build stcp` to refresh it.
 
